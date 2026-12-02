@@ -56,5 +56,5 @@ yarn-error.log*
 *.orig
 bun.lock
 
-# Git worktrees
-.worktrees/
+# Specs
+./specs/
