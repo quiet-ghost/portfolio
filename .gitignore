@@ -57,4 +57,4 @@ yarn-error.log*
 bun.lock
 
 # Specs
-./specs/
+/specs/
