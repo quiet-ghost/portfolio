@@ -7,7 +7,6 @@ const profile = defineCollection({
     headline: z.string(),
     location: z.string(),
     about: z.string(),
-    email: z.string().email(),
     availability: z.object({
       status: z.enum(["open", "limited", "closed"]),
       label: z.string(),

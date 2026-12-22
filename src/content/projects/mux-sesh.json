@@ -1,8 +1,8 @@
 {
   "order": 20,
   "title": "Mux-Sesh",
-  "summary": "A fzf-style tmux session manager with GitHub repository cloning and project search tooling.",
+  "summary": "A keyboard-driven picker for tmux sessions and Herdr workspaces. Search running sessions, start from a project folder, or clone a GitHub repository.",
   "status": "active",
-  "technologies": ["TypeScript", "openTUI", "tmux", "CLI-Tooling"],
+  "technologies": ["TypeScript", "Bun", "OpenTUI", "tmux", "Herdr"],
   "repository": "https://github.com/quiet-ghost/mux-sesh"
 }

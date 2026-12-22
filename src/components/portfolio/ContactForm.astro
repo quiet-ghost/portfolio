@@ -1,0 +1,23 @@
+<form class="contact-form" data-contact-form method="post" action="/api/contact">
+  <label hidden aria-hidden="true" class="contact-honeypot">
+    Company
+    <input name="company" type="text" tabindex="-1" autocomplete="off" />
+  </label>
+  <label>
+    <span>Name</span>
+    <input name="name" type="text" autocomplete="name" minlength="2" maxlength="80" placeholder="Your name" required />
+  </label>
+  <label>
+    <span>Reply email</span>
+    <input name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required />
+  </label>
+  <label class="contact-message">
+    <span>Message</span>
+    <textarea name="message" rows="6" minlength="8" maxlength="4000" placeholder="What’s on your mind?" required></textarea>
+  </label>
+  <div class="turnstile-wrap">
+    <div class="turnstile-slot" data-turnstile-slot></div>
+  </div>
+  <button type="submit">Send message</button>
+  <p class="line muted contact-status" data-contact-status role="status" aria-live="polite"></p>
+</form>

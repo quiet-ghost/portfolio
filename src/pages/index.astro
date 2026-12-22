@@ -1,73 +1,290 @@
 ---
-import PortfolioDesktop from "@/components/portfolio/PortfolioDesktop.astro";
-import BaseLayout from "@/layouts/BaseLayout.astro";
-import type {
-  EducationData,
-  ExperienceData,
-  Keybind,
-  PortfolioClientData,
-  ProfileData,
-  ProjectData,
-  SocialLink,
-} from "@/types/portfolio";
-import { sortEducationEntries } from "@/utils/sortEducation";
+import ContactForm from "@/components/portfolio/ContactForm.astro";
 import { getCollection } from "astro:content";
+import { sortEducationEntries } from "@/utils/sortEducation";
+import "@/styles/nvim.css";
 
 const [profileEntry] = await getCollection("profile");
+if (!profileEntry) throw new Error("Missing profile in src/content/profile/");
+const profile = profileEntry.data;
+const projects = (await getCollection("projects")).sort((a, b) => a.data.order - b.data.order);
+const experience = (await getCollection("experience")).sort((a, b) => a.data.order - b.data.order);
+const education = sortEducationEntries((await getCollection("education")).map(({ id, data }) => ({ id, ...data })));
 
-if (!profileEntry) {
-  throw new Error("Profile content is missing. Add an entry in src/content/profile/.");
-}
-
-const profile = profileEntry.data as ProfileData;
-
-const projects: ProjectData[] = (await getCollection("projects"))
-  .sort((a, b) => a.data.order - b.data.order)
-  .map(({ id, data }) => ({ id, ...data }));
-
-const experience: ExperienceData[] = (await getCollection("experience"))
-  .sort((a, b) => a.data.order - b.data.order)
-  .map(({ id, data }) => ({ id, ...data }));
-
-const educationEntries = (await getCollection("education")).map(({ id, data }) => ({ id, ...data })) as EducationData[];
-const education: EducationData[] = sortEducationEntries(educationEntries);
-
-const rawSocials = profile.socials as SocialLink[];
-const socialMap = new Map<string, SocialLink>(rawSocials.map((entry) => [entry.label.toLowerCase(), entry]));
-
-if (!socialMap.has("x")) {
-  socialMap.set("x", { label: "X", url: "https://x.com/quietghosttv" });
-}
-
-const socials = Array.from(socialMap.values()) as SocialLink[];
-
-const keybinds: Keybind[] = [
-  { key: "1", label: "projects", runMain: "projects" },
-  { key: "2", label: "experience", runMain: "experience" },
-  { key: "3", label: "education", runMain: "education" },
-  { key: "4", label: "contact", openPane: "contact" },
-  { key: "S", label: "socials", openPane: "socials" },
+const menu = [
+  ["whoami", "whoami.lua", "about me", "i"],
+  ["projects", "projects", "browse projects", "p"],
+  ["experience", "experience.md", "work history", "w"],
+  ["education", "education.md", "education", "e"],
+  ["contact", "contact", "send a message", "c"],
+  ["resume", "resume.pdf", "open résumé", "r"],
+  ["help", "help", "keymaps", "?"],
+] as const;
+const keymaps = [
+  ["Space", "Shortcut guide", "Press Space or click Shortcuts to see the next keys. Press f for Find, Backspace to go back, or Esc to dismiss."],
+  ["Space f f", "Find files", "Search portfolio filenames. Type mxsh to match projects/mux-sesh.md. Space f F also works."],
+  ["Space f G", "Search text", "Search all files for text such as tmux. Enter jumps to the matching line. Space f g also works."],
+  ["Space f j", "Search current buffer", "Search the open file, or all files from the start screen."],
+  ["Space f h", "Help tags", "Search these keymaps by shortcut or description. You can also press ? or type :help."],
+  ["Ctrl-Enter", "Send message", "Open :contact, fill out the form, complete verification and press Ctrl-Enter or click Send message."],
+  ["Space p", "Browse projects", "Limit the file picker to project files."],
+  ["j / k", "Move down / up", "Move one line in a file or one command on the start screen. Arrow keys work too."],
+  ["5k / 10j / 3w", "Motion counts", "In Normal or Visual mode, type a number before h, j, k, l, w, e or b. Use 12gg or 12G to jump to line 12. Esc cancels a pending count."],
+  ["v / V", "Visual selection", "In a file, press v to select characters or Shift-v to select entire lines. Use j and k to extend the selection. Esc cancels it."],
+  ["h / l", "Move left / right", "Move by character or click in the text to place the cursor. Use 0 and $ for the start and end of a line."],
+  ["w / e / b", "Move by word", "In a file, w moves to the next word, e to the end of a word, and b back to a word start. In Visual mode these motions extend the selection."],
+  ["o", "Swap selection ends", "In Visual mode, switch which end of the selection moves."],
+  ["yy", "Yank current line", "In normal mode, press y twice to copy the current line. A brief flash confirms the copy."],
+  ["y", "Yank selection", "Copy highlighted text to your clipboard and return to normal mode."],
+  ["gg / G", "First / last line", "Press g twice to jump to the top. Shift-g jumps to the bottom."],
+  ["Ctrl-d / Ctrl-u", "Scroll half a page", "Move the cursor half a screen down or up and center the selected line."],
+  ["m", "Toggle Markdown source", "Switch between rendered Markdown and source text without moving the cursor."],
+  ["Enter", "Open selection", "Open the selected file, follow the link on the current line, or run a command."],
+  ["gt / gT", "Switch tabs", "Go to the next or previous open file. Your cursor and scroll position are saved in each tab."],
+  ["Space f b", "Open buffers", "Search the files you have open."],
+  ["q / :q", "Close tab", "Close the active tab. You can also click × beside the filename."],
+  ["Esc / :restart", "Return to start", "Show the start screen and keep your tabs open."],
+  ["Ctrl-n / Ctrl-p", "Select a match", "Move through picker results with wraparound. Ctrl-j, Ctrl-k and the arrow keys work too."],
+  ["Ctrl-d / Ctrl-u", "Scroll preview", "Scroll the preview by half a screen without changing the selected file."],
+  ["Esc", "Close picker", "Dismiss the picker and keep your place in the current file."],
+  ["f", "File picker", "On the start screen, press f to search files. From a buffer, type :find and press Enter."],
+  ["a  :about", "Profile alias", "Press a on the start screen or type :about from any file to open whoami.lua."],
+  ...menu.map(([command, , label, key]) => [
+    `${key}  :${command}`, label, `Press ${key} on the start screen. In a file, press Space then ${key}, or type :${command} and press Enter.`,
+  ]),
 ];
 
-const clientData: PortfolioClientData = {
-  typedName: profile.fullName,
-  typedHeadline: `${profile.headline} - ${profile.location}`,
-  typedAbout: profile.about,
-  resumeHref: profile.resumePath,
-  emailHref: `mailto:${profile.email}`,
-  projectsData: projects,
-  experienceData: experience,
-  educationData: education,
-};
----
+type Line = string | { label: string; url: string };
+const files: { name: string; lines: Line[] }[] = [
+  { name: "projects/orderforge.md", lines: [
+    "# OrderForge",
+    "Long-term capstone · Planned",
+    "",
+    "I’m designing a self-hosted order and warehouse management system for retailers that handle their own fulfillment.",
+    "",
+    "## The problem",
+    "A shipment arrives while an order is waiting for stock. Can the warehouse reserve those items before they reach the shelf? Can customer service see what’s still missing?",
+    "",
+    "## What I plan to build",
+    "- Match deliveries to purchase orders, including partial shipments.",
+    "- Track where stock is stored and how much is reserved for each order.",
+    "- Follow an order from barcode picking through packing and dispatch.",
+    "",
+    "I plan to keep building OrderForge beyond graduation.",
+  ] },
+  ...projects.map(({ id, data }) => ({
+    name: `projects/${id}.md`,
+    lines: [
+      `# ${data.title}`, "", data.summary, "", "## Stack", ...data.technologies.map(tech => `- ${tech}`),
+      "", "## Links", { label: "Source on GitHub", url: data.repository },
+      ...(data.liveUrl ? [{ label: "Live project", url: data.liveUrl }] : []),
+    ],
+  })),
+  { name: "experience.md", lines: ["# Experience", ...experience.flatMap(({ data }) => [
+    "", `## ${data.role}`, data.organization, `${data.period} · ${data.location}`, "",
+    ...data.highlights.map(line => `- ${line}`),
+  ])] },
+  { name: "education.md", lines: ["# Education", ...education.flatMap(course => [
+    "", `## ${course.title}`, `${course.institution} · ${course.term} · ${course.status}`, course.description,
+    ...(course.link ? [{ label: "Program", url: course.link }] : []),
+    ...(course.certificate ? [{ label: "Certificate", url: course.certificate.imagePath }] : []),
+  ])] },
+  { name: "resume.pdf", lines: ["# Résumé", profile.fullName, "", { label: "Open résumé (PDF)", url: profile.resumePath }] },
+  { name: "keymaps.md", lines: [
+    "# Keymaps", ...keymaps.flatMap(([keys, title, detail]) => ["", `## ${keys}  ·  ${title}`, detail]),
+  ] },
+];
 
-<BaseLayout title={`${profile.fullName} | quietghost.dev`} description={profile.about}>
-  <PortfolioDesktop
-    email={profile.email}
-    location={profile.location}
-    resumePath={profile.resumePath}
-    socials={socials}
-    keybinds={keybinds}
-    clientData={clientData}
-  />
-</BaseLayout>
+const codeFiles = [
+  {
+    name: "whoami.lua",
+    lines: [
+      "-- ~/whoami",
+      "",
+      "local ghost = {",
+      '  role = "software engineering student",',
+      '  focus = "backend development",',
+      '  school = "gwinnett technical college",',
+      '  location = "usa",',
+      '  languages = { "java", "c++", "python" },',
+      `  learning = "typescript, on boot.dev's backend track",`,
+      '  editor = "neovim",',
+      '  tools = { "linux", "herdr", "git" },',
+      '  harness = "opencode",',
+      '  site = "https://quietghost.dev",',
+      "}",
+    ],
+  },
+  {
+    name: "contact.json",
+    lines: JSON.stringify({
+      message: ":contact",
+      availability: profile.availability.note,
+      location: profile.location,
+      ...Object.fromEntries(profile.socials.map(({ label, url }) => [label.toLowerCase(), url])),
+      x: "https://x.com/quietghosttv",
+    }, null, 2).split("\n"),
+  },
+];
+
+// Only tokenize the strings and identifiers used in these generated examples.
+function codeTokens(line: string) {
+  return line.split(/(--.*|"(?:\\.|[^"\\])*"|\b\w+\b)/g).map(text => {
+    if (text.startsWith("--")) return { text, kind: "comment" };
+    if (text === "local" || text === "return") return { text, kind: "keyword" };
+    if (!text.startsWith('"')) return { text, kind: /^\w/.test(text) ? "field" : "symbol" };
+    const value = text.slice(1, -1);
+    const href = value.startsWith("https://") ? value : undefined;
+    return { text, href, kind: line.includes(`${text}:`) ? "field" : "string" };
+  });
+}
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={profile.about} />
+    <link rel="icon" href="/favicon.ico" />
+    <title>{profile.fullName} — quietghost.nvim</title>
+  </head>
+  <body>
+    <header class="tabline">
+      <button id="home" data-action="home" aria-label="Neovim start screen">nvim</button>
+      <button id="start" data-action="find" data-active title="Search files">portfolio</button>
+      <div id="tabs" role="group" aria-label="Open files"></div>
+      <button data-action="find" aria-label="Find files">+</button>
+    </header>
+    <main>
+      <section id="dashboard">
+        <div class="empty-line" aria-hidden="true">1 <i></i></div>
+        <img class="logo" src="/quietghost-nvim.svg" width="112" height="112" alt="" />
+        <h1>quietghost.nvim</h1>
+        <div class="identity">
+          <p>{profile.fullName}</p>
+          <p>{profile.headline}</p>
+        </div>
+        <nav aria-label="Portfolio commands">
+          {menu.map(([command, action, label, key]) => (
+            <button data-key={key} data-action={action} data-command={command}>
+              <span class="type-hint">type</span>
+              <span><b>:</b>{command}<b>&lt;Enter&gt;</b></span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <button class="finder" data-action="find" data-key="f"><b>&lt;Space&gt;ff</b> Find files</button>
+        <p class="availability">{profile.location}</p>
+        <p class="availability">{profile.availability.status === "open" ? "Open to remote and on-site work" : profile.availability.label}</p>
+      </section>
+      <div id="buffer" tabindex="0" hidden></div>
+    </main>
+    <footer>
+      <fieldset id="which-key" hidden>
+        <legend id="key-prefix" aria-live="polite"></legend>
+        <div id="key-options"></div>
+        <div class="key-actions">
+          <button id="hide-keys"><kbd>Esc</kbd> close</button>
+          <button id="back-keys"><kbd>⌫</kbd> back</button>
+        </div>
+      </fieldset>
+      <div class="status">
+        <button data-action="home" aria-label="Return to start screen">◆</button>
+        <span id="size"></span>
+        <span id="path">[No Name]</span>
+        <span id="position">0:0</span>
+        <span id="percent">100%</span>
+        <button data-action="markdown" id="format" title="Toggle Markdown source (m)" hidden>markdown</button>
+        <button data-action="find" aria-label="Search files">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5" />
+          </svg>
+        </button>
+      </div>
+      <div class="command">
+        <span id="visual-mode" role="status"></span>
+        <span id="pending" aria-live="polite"></span>
+        <button id="shortcuts" aria-expanded="false" aria-controls="which-key"><kbd>Space</kbd> Shortcuts</button>
+        <form id="ex" hidden>
+          <label>:<input aria-label="Command" autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
+        </form>
+      </div>
+    </footer>
+    <dialog id="file-picker" aria-labelledby="picker-name">
+      <section class="picker">
+        <fieldset class="results">
+          <legend id="result-title">Files</legend>
+          <div id="results" role="listbox" aria-label="Matches"></div>
+        </fieldset>
+        <fieldset class="prompt">
+          <legend id="picker-name">Search Files</legend>
+          <label><input type="text" role="combobox" aria-labelledby="picker-name" aria-controls="results" aria-expanded="true" autocomplete="off" autocapitalize="off" spellcheck="false" /><output></output></label>
+        </fieldset>
+        <fieldset class="preview">
+          <legend id="preview-title">Preview</legend>
+          <div id="preview"></div>
+        </fieldset>
+      </section>
+      <div class="picker-keys">
+        <span>↑ ↓  select</span><span id="enter-action">↵  open</span><button data-action="close">Close</button>
+      </div>
+    </dialog>
+    <dialog id="contact-dialog" aria-labelledby="contact-title">
+      <fieldset>
+        <legend id="contact-title">Contact</legend>
+        <div id="contact-compose">
+          <div class="contact-heading">
+            <span>To: <strong>{profile.fullName}</strong></span>
+            <button type="button" data-close-contact><kbd>Esc</kbd> Close</button>
+          </div>
+          <ContactForm />
+          <div class="contact-links">
+            {profile.socials.map(({ label, url }) => (
+              <a href={url} target="_blank" rel="noopener noreferrer">{label} ↗</a>
+            ))}
+            <a href="https://x.com/quietghosttv" target="_blank" rel="noopener noreferrer">X ↗</a>
+          </div>
+        </div>
+        <div id="contact-sent" hidden>
+          <div role="status">
+            <h2>Thanks for reaching out!</h2>
+            <p>I’ll reply to the email address you provided.</p>
+            <p id="confirmation-warning" hidden>Your message was sent, but the confirmation email couldn’t be delivered.</p>
+          </div>
+          <button type="button" data-close-contact>Close</button>
+        </div>
+      </fieldset>
+    </dialog>
+    {files.map(({ name, lines }) => (
+      <template data-file={name}>
+        <ol>
+          {lines.map(line => {
+            const source = typeof line === "string" ? line : `[${line.label}](${line.url})`;
+            return (
+              <li data-source={source}>
+                <span class="source">{source || " "}</span>{typeof line !== "string" ? <a href={line.url} target="_blank" rel="noopener noreferrer">{line.label} ↗</a>
+                  : line.startsWith("# ") ? <h1>{line.slice(2)}</h1>
+                  : line.startsWith("## ") ? <h2>{line.slice(3)}</h2>
+                  : line.startsWith("- ") ? <span class="item">{line.slice(2)}</span>
+                  : <span class={line.includes(" · ") ? "meta" : "prose"}>{line || " "}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      </template>
+    ))}
+    {codeFiles.map(({ name, lines }) => (
+      <template data-file={name}>
+        <ol class="code-lines">
+          {lines.map(line => (
+            <li data-source={line}><code>{codeTokens(line).map(({ text, kind, href }) =>
+              href ? <a href={href} target="_blank" rel="noopener noreferrer">{text}</a>
+                : <span class={kind}>{text}</span>
+            )}</code></li>
+          ))}
+        </ol>
+      </template>
+    ))}
+    <script src="../scripts/portfolio/nvim.ts"></script>
+  </body>
+</html>

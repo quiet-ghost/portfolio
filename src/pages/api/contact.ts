@@ -1,3 +1,5 @@
+import { sendEmail } from "@nightmail/sdk";
+import { createClient } from "@nightmail/sdk/client";
 import type { APIRoute } from "astro";
 
 export const prerender = false;
@@ -5,7 +7,6 @@ export const prerender = false;
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 const TURNSTILE_VERIFY_ENDPOINT =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-const FALLBACK_TO_EMAIL = "ksclafani@quietghost.dev";
 const TURNSTILE_ACTION = "contact_form";
 const DEFAULT_RATE_LIMIT_MAX = 6;
 const DEFAULT_RATE_LIMIT_WINDOW_SECONDS = 600;
@@ -18,6 +19,8 @@ type RateLimitState = {
 const requestRateLimitStore = new Map<string, RateLimitState>();
 
 type RuntimeEnv = {
+  CONTACT_EMAIL_PROVIDER?: string;
+  NIGHTMAIL_API_KEY?: string;
   RESEND_API_KEY?: string;
   CONTACT_FROM_EMAIL?: string;
   CONTACT_TO_EMAIL?: string;
@@ -220,25 +223,70 @@ const verifyTurnstileToken = async ({
   }
 };
 
-const sendResendEmail = async (
-  apiKey: string,
-  payload: Record<string, unknown>,
+type ContactMailer = {
+  provider: "nightmail" | "resend";
+  apiKey: string;
+};
+
+type ContactEmail = {
+  from: string;
+  to: string[];
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+};
+
+const getContactMailer = (env: RuntimeEnv): ContactMailer | undefined => {
+  const provider =
+    asString(env.CONTACT_EMAIL_PROVIDER) ||
+    asString(import.meta.env.CONTACT_EMAIL_PROVIDER) ||
+    "nightmail";
+  if (provider !== "resend" && provider !== "nightmail") return;
+
+  const apiKey = provider === "nightmail"
+    ? asString(env.NIGHTMAIL_API_KEY) || (import.meta.env.DEV ? asString(import.meta.env.NIGHTMAIL_API_KEY) : "")
+    : asString(env.RESEND_API_KEY) || asString(import.meta.env.RESEND_API_KEY);
+  if (apiKey) return { provider, apiKey };
+};
+
+const sendContactEmail = async (
+  { provider, apiKey }: ContactMailer,
+  { replyTo, ...message }: ContactEmail,
 ): Promise<void> => {
+  if (provider === "nightmail") {
+    const client = createClient({
+      baseUrl: "https://nightmail.dev",
+      auth: (scheme) => scheme.scheme === "bearer" ? apiKey : undefined,
+    });
+    const result = await sendEmail({
+      client,
+      body: {
+        ...message,
+        kind: "transactional",
+        tracking: false,
+        ...(replyTo ? { replyTo: [replyTo] } : {}),
+      },
+    });
+    if (result.error || result.response?.status !== 202) {
+      throw new Error(`Nightmail rejected the contact email (HTTP ${result.response?.status ?? "unavailable"})`);
+    }
+    return;
+  }
+
   const response = await fetch(RESEND_ENDPOINT, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...message, reply_to: replyTo }),
   });
 
-  if (response.ok) return;
-
-  const details = await response.text().catch(() => "");
-  throw new Error(
-    `Resend request failed (${response.status}) ${details.slice(0, 300)}`,
-  );
+  // Never retry through the other provider: a queued send could be duplicated.
+  if (!response.ok) {
+    throw new Error(`${provider} rejected the contact email (HTTP ${response.status})`);
+  }
 };
 
 const ownerEmailHtml = (
@@ -254,30 +302,83 @@ const ownerEmailHtml = (
   </div>
 `;
 
-const autoReplyHtml = (safeName: string, safeMessage: string): string => `
-  <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; padding: 18px; color: #111827;">
-    <h2 style="margin: 0 0 14px; color: #0f766e;">Thanks for reaching out, ${safeName}.</h2>
-    <p style="margin: 0 0 10px;">I received your message and will reply as soon as I can.</p>
-    <div style="background: #f3f4f6; border-radius: 8px; padding: 12px; margin: 14px 0;">
-      <p style="margin: 0;"><strong>Your message:</strong><br />${safeMessage}</p>
-    </div>
-    <p style="margin: 0;">- Kevin (quietghost.dev)</p>
-  </div>
-`;
+// Keep the original message in the owner notification. The visitor may have
+// entered someone else's address.
+const confirmationEmail = (name: string) => {
+  const subject = "Thanks for reaching out";
+  const reply = "Thanks for getting in touch. I’ll read your message and get back to you at this address as soon as I can.";
+  const lines = [
+    '<span style="color:#9ccfd8">✓</span> <strong style="color:#f6c177">Message received</strong>',
+    "",
+    `Hi <span style="color:#c4a7e7">${escapeHtml(name)}</span>,`,
+    "",
+    reply,
+    "",
+    '<span style="color:#9ccfd8">Kevin Sclafani</span>',
+    '<a href="https://quietghost.dev/" style="color:#c4a7e7;text-underline-offset:3px">quietghost.dev ↗</a>',
+  ];
+  const mono = "'Cascadia Mono',Consolas,'Liberation Mono',Menlo,monospace";
+  const buffer = lines.map((line, index) => `
+    <tr>
+      <td aria-hidden="true" valign="top" width="34" align="right"
+          style="width:34px;color:#a5a0bc;font-family:${mono};font-size:14px;line-height:24px">${index + 1}</td>
+      <td valign="top" style="padding:0 16px;color:#e0def4;font-family:${mono};font-size:15px;line-height:24px;overflow-wrap:anywhere;word-break:break-word">${line || "&nbsp;"}</td>
+    </tr>`).join("");
+
+  return {
+    subject,
+    text: `Hi ${name},\n\n${reply}\n\nKevin Sclafani\nhttps://quietghost.dev`,
+    html: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${subject}</title>
+  </head>
+  <body style="margin:0;padding:0;background:#232136;color:#e0def4">
+    <div style="display:none;max-height:0;overflow:hidden">I got your message through quietghost.dev.</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#232136">
+      <tr><td align="center" style="padding:16px 0">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;table-layout:fixed">
+          <tr><td bgcolor="#2a273f">
+            <table role="presentation" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="padding:5px 16px;color:#e0def4;font:14px/20px ${mono}">nvim</td>
+                <td bgcolor="#c4a7e7" style="padding:5px 16px;color:#232136;font:bold 14px/20px ${mono}">thanks.md</td>
+              </tr>
+            </table>
+          </td></tr>
+          <tr><td style="padding:18px 0 26px">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">
+              ${buffer}
+            </table>
+          </td></tr>
+          <tr><td bgcolor="#2a273f" style="border-left:5px solid #eb6f92;border-right:5px solid #eb6f92;padding:4px 10px">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" aria-hidden="true">
+              <tr>
+                <td style="color:#c4a7e7;font:13px/20px ${mono}">◆ thanks.md</td>
+                <td align="right" style="color:#e0def4;font:13px/20px ${mono}">100% &nbsp; <span style="color:#c4a7e7">markdown</span></td>
+              </tr>
+            </table>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>`,
+  };
+};
 
 export const POST: APIRoute = async (context) => {
   const runtimeEnv = getRuntimeEnv(context);
 
-  const resendApiKey =
-    asString(runtimeEnv.RESEND_API_KEY) ||
-    asString(import.meta.env.RESEND_API_KEY);
+  const mailer = getContactMailer(runtimeEnv);
   const fromEmail =
     asString(runtimeEnv.CONTACT_FROM_EMAIL) ||
     asString(import.meta.env.CONTACT_FROM_EMAIL);
   const toEmail =
     asString(runtimeEnv.CONTACT_TO_EMAIL) ||
-    asString(import.meta.env.CONTACT_TO_EMAIL) ||
-    FALLBACK_TO_EMAIL;
+    asString(import.meta.env.CONTACT_TO_EMAIL);
   const autoReplyFromEmail =
     asString(runtimeEnv.CONTACT_AUTO_REPLY_FROM_EMAIL) ||
     asString(import.meta.env.CONTACT_AUTO_REPLY_FROM_EMAIL) ||
@@ -302,12 +403,11 @@ export const POST: APIRoute = async (context) => {
     3600,
   );
 
-  if (!resendApiKey || !fromEmail) {
+  if (!mailer || !fromEmail || !isValidEmail(toEmail)) {
     return Response.json(
       {
         success: false,
-        error:
-          "Contact form is not configured yet. Use the direct email link for now.",
+        error: "Contact is temporarily unavailable. Please try again later.",
       },
       { status: 503 },
     );
@@ -442,22 +542,24 @@ export const POST: APIRoute = async (context) => {
   const safeMessage = escapeHtml(message).replaceAll("\n", "<br />");
 
   try {
-    await sendResendEmail(resendApiKey, {
+    await sendContactEmail(mailer, {
       from: `Portfolio Contact <${fromEmail}>`,
       to: [toEmail],
       subject: `New Contact Form Message from ${name}`,
-      reply_to: email,
+      replyTo: email,
       html: ownerEmailHtml(safeName, safeEmail, safeMessage),
     });
 
     let warning = "";
 
     try {
-      await sendResendEmail(resendApiKey, {
-        from: `quietghost.dev <${autoReplyFromEmail}>`,
+      if (autoReplyFromEmail.toLowerCase() === toEmail.toLowerCase()) {
+        return Response.json({ success: true, warning: "auto-reply unavailable" });
+      }
+      await sendContactEmail(mailer, {
+        from: `Kevin Sclafani <${autoReplyFromEmail}>`,
         to: [email],
-        subject: "Thanks for your message - quietghost.dev",
-        html: autoReplyHtml(safeName, safeMessage),
+        ...confirmationEmail(name),
       });
     } catch {
       warning = "auto-reply failed to send";

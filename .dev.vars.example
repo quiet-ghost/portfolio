@@ -1,13 +1,16 @@
+# Nightmail is the default. Set only the selected provider’s server key.
+CONTACT_EMAIL_PROVIDER="nightmail"
 RESEND_API_KEY=""
+NIGHTMAIL_API_KEY=""
 
 # Verified sender (required)
-CONTACT_FROM_EMAIL="contact@contact.quietghost.dev"
+CONTACT_FROM_EMAIL="contact@quietghost.dev"
 
-# Optional override (defaults to ksclafani@quietghost.dev)
-CONTACT_TO_EMAIL="ksclafani@quietghost.dev"
+# Private recipient (required; use a different address from the sender)
+CONTACT_TO_EMAIL=""
 
 # Optional override (defaults to CONTACT_FROM_EMAIL)
-CONTACT_AUTO_REPLY_FROM_EMAIL="contact@contact.quietghost.dev"
+CONTACT_AUTO_REPLY_FROM_EMAIL=""
 
 # Turnstile widget keys
 TURNSTILE_SITE_KEY=""

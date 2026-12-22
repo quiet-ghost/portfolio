@@ -3,7 +3,6 @@
   "headline": "Software Developer Student",
   "location": "Georgia, United States",
   "about": "I am a Computer Programming student pursuing an AAS at Gwinnett Technical College. I enjoy problem solving, automation, and working with data, and I am actively looking for internship opportunities where I can keep leveling up as an engineer.",
-  "email": "ksclafani@quietghost.dev",
   "availability": {
     "status": "open",
     "label": "Available for Work",
@@ -21,10 +20,5 @@
       "url": "https://linkedin.com/in/ksclafani"
     }
   ],
-  "focusAreas": [
-    "Web Development",
-    "Automation",
-    "Data Workflows",
-    "Developer Tooling"
-  ]
+  "focusAreas": ["Backend development"]
 }

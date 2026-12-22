@@ -12,7 +12,9 @@
     "lint": "astro check",
     "cf:typegen": "wrangler types"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@nightmail/sdk": "0.6.1"
+  },
   "devDependencies": {
     "@astrojs/check": "^0.9.6",
     "@astrojs/cloudflare": "^12.6.7",

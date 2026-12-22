@@ -1,0 +1,14 @@
+{
+  "order": 5,
+  "title": "Ghost TV",
+  "summary": "A native desktop app for watching YouTube and Twitch together. Browse subscriptions, keep a video playing in a mini-player, and pick up your queue after a restart.",
+  "status": "active",
+  "technologies": [
+    "Rust",
+    "mpv",
+    "Linux",
+    "Windows"
+  ],
+  "repository": "https://github.com/quiet-ghost/ghost-tv",
+  "liveUrl": "https://ghost-tv.quietghost.dev"
+}

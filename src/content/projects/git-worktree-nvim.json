@@ -1,0 +1,13 @@
+{
+  "order": 25,
+  "title": "git-worktree.nvim",
+  "summary": "A Neovim plugin that puts branches and Git worktrees in one Telescope picker. Switch to a worktree or create one from a local, remote, or new branch.",
+  "status": "active",
+  "technologies": [
+    "Lua",
+    "Neovim",
+    "Telescope",
+    "Git"
+  ],
+  "repository": "https://github.com/quiet-ghost/git-worktree.nvim"
+}
