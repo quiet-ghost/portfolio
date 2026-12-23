@@ -153,7 +153,9 @@ document.addEventListener("pointerdown", event => {
 
 function moveCursor(index: number, scroll: "nearest" | "center" | "none" = "nearest") {
   const home = buffer.hidden;
-  const rows = home ? buttons : Array.from(buffer.querySelectorAll("li"));
+  const rows = home
+    ? buttons.filter(button => button.getClientRects().length)
+    : Array.from(buffer.querySelectorAll("li"));
   cursor = Math.min(Math.max(0, index), rows.length - 1);
   for (const [i, row] of rows.entries()) {
     row.classList.toggle("current", i === cursor);
@@ -276,7 +278,7 @@ function openFile(file: PortfolioFile, line?: number) {
 }
 
 // Prefer contiguous matches, but allow abbreviations like "mxsh" for mux-sesh.
-function fileScore(name: string, query: string) {
+function fuzzyScore(name: string, query: string) {
   if (!query) return 0;
   let last = -1;
   let score = 0;
@@ -296,7 +298,7 @@ function searchFiles(query: string): Match[] {
     return file.lines.flatMap((text, line) => {
       if (!text.startsWith("## ")) return [];
       const label = text.slice(3);
-      const score = fileScore(label.toLowerCase(), query);
+      const score = fuzzyScore(label.toLowerCase(), query);
       return score < 0 ? [] : [{ file, line, label, score }];
     }).sort((a, b) => b.score - a.score);
   }
@@ -309,7 +311,7 @@ function searchFiles(query: string): Match[] {
   return files
     .filter(file => picker !== "buffers" || openTabs.has(file))
     .filter(file => picker !== "projects" || file.name.startsWith("projects/"))
-    .map(file => ({ file, line: 0, label: file.name, score: fileScore(file.name.toLowerCase(), query) }))
+    .map(file => ({ file, line: 0, label: file.name, score: fuzzyScore(file.name.toLowerCase(), query) }))
     .filter(match => match.score >= 0)
     .sort((a, b) => b.score - a.score);
 }
@@ -367,6 +369,19 @@ function choose(index: number) {
   openFile(match.file, jump ? match.line : undefined);
 }
 
+function appendMatch(target: HTMLElement, label: string, query: string) {
+  let offset = 0;
+  for (const char of query) {
+    const index = label.toLowerCase().indexOf(char, offset);
+    if (index < 0) break;
+    const mark = document.createElement("mark");
+    mark.textContent = label[index];
+    target.append(label.slice(offset, index), mark);
+    offset = index + 1;
+  }
+  target.append(label.slice(offset));
+}
+
 function filterFiles() {
   const query = input.value.trim().toLowerCase();
   matches = searchFiles(query).reverse();
@@ -382,16 +397,7 @@ function filterFiles() {
     if (picker === "find" || picker === "projects" || picker === "buffers") {
       button.className = `file ${label.split(".").pop()}`;
     }
-    let offset = 0;
-    for (const char of query) {
-      const index = label.toLowerCase().indexOf(char, offset);
-      if (index < 0) break;
-      const mark = document.createElement("mark");
-      mark.textContent = label[index];
-      button.append(label.slice(offset, index), mark);
-      offset = index + 1;
-    }
-    button.append(label.slice(offset));
+    appendMatch(button, label, query);
     button.onclick = () => choose(i);
     results.append(button);
   });
@@ -401,7 +407,10 @@ function filterFiles() {
 function run(action: string) {
   showKeys("");
   visual.reset();
-  if (action === "contact") {
+  if (action === "cmdline") {
+    openCommandLine();
+    suggestCommands(true);
+  } else if (action === "contact") {
     openContact();
   } else if (action === "close") {
     dialog.close();
@@ -434,8 +443,12 @@ function run(action: string) {
     element("#preview-title").textContent = picker === "help" ? "Help Preview" : "Preview";
     element("#enter-action").textContent = picker === "help" ? "↵  reference" : "↵  open";
     input.value = "";
+    // Keep the results visible until a touch user taps the search field.
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    dialog.autofocus = touch;
     if (!dialog.open) dialog.showModal();
-    input.focus();
+    if (touch) dialog.focus();
+    else input.focus();
     filterFiles();
   } else {
     const file = files.find(entry => entry.name === action);
@@ -447,26 +460,122 @@ const commandForm = element("#ex");
 const commandField = commandForm.querySelector("input");
 if (!commandField) throw new Error("Missing command line.");
 const commandInput = commandField;
+const completions = element("#command-completions");
+
+const commands = new Map<string, () => void>([
+  ["about", () => run("whoami.lua")],
+  ["restart", () => run("home")],
+  ["find", () => run("find")],
+  ["grep", () => run("grep")],
+  ["q", () => closeTab()],
+  ["quit", () => closeTab()],
+  ["tabclose", () => closeTab()],
+  ["tabnext", () => cycleTab(1)],
+  ["tabprevious", () => cycleTab(-1)],
+]);
+for (const button of buttons) {
+  const { command, action } = button.dataset;
+  if (command && action) commands.set(command, () => run(action));
+}
+
+let suggestions: string[] = [];
+let completionIndex = -1;
+
+function clearCompletions() {
+  suggestions = [];
+  completionIndex = -1;
+  completions.hidden = true;
+  completions.replaceChildren();
+  commandInput.setAttribute("aria-expanded", "false");
+  commandInput.removeAttribute("aria-activedescendant");
+}
+
+function openCommandLine() {
+  commandForm.hidden = false;
+  commandInput.value = "";
+  commandInput.focus();
+}
+
+function closeCommandLine() {
+  clearCompletions();
+  commandForm.hidden = true;
+  // Release focus immediately so a quick second ":" reaches the editor.
+  commandInput.blur();
+}
+
+function suggestCommands(showAll = false) {
+  clearCompletions();
+  const query = commandInput.value.trim().toLowerCase();
+  if (!query && !showAll) return;
+
+  suggestions = Array.from(commands.keys())
+    .map(name => ({ name, score: fuzzyScore(name, query) }))
+    .filter(match => match.score >= 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .map(match => match.name);
+  if (!suggestions.length) return;
+
+  suggestions.forEach(name => {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.tabIndex = -1;
+    option.id = `command-${name}`;
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", "false");
+    const label = document.createElement("span");
+    appendMatch(label, name, query);
+    option.append(label);
+    option.addEventListener("mousedown", event => event.preventDefault());
+    option.addEventListener("click", () => {
+      commandInput.value = name;
+      commandInput.form?.requestSubmit();
+    });
+    completions.append(option);
+  });
+  completions.hidden = false;
+  completions.scrollTop = 0;
+  commandInput.setAttribute("aria-expanded", "true");
+}
+
+function cycleCompletion(step: number) {
+  if (completions.hidden) suggestCommands(true);
+  if (!suggestions.length) return;
+  const previous = completionIndex;
+  const last = suggestions.length - 1;
+  completionIndex = previous < 0 ? (step > 0 ? 0 : last)
+    : (previous + step + suggestions.length) % suggestions.length;
+  completions.children[previous]?.setAttribute("aria-selected", "false");
+  const option = completions.children[completionIndex];
+  option.setAttribute("aria-selected", "true");
+  commandInput.setAttribute("aria-activedescendant", option.id);
+  commandInput.value = suggestions[completionIndex];
+  option.scrollIntoView({ block: "nearest" });
+}
 
 commandForm.addEventListener("submit", event => {
   event.preventDefault();
   const command = commandInput.value.trim().toLowerCase();
-  commandForm.hidden = true;
-  const action = buttons.find(button => button.dataset.command === command)?.dataset.action;
-  if (command === "about") run("whoami.lua");
-  else if (command === "restart") run("home");
-  else if (action) run(action);
-  else if (command === "q" || command === "quit" || command === "tabclose") closeTab();
-  else if (command === "tabnext") cycleTab(1);
-  else if (command === "tabprevious") cycleTab(-1);
-  else if (!command) return;
-  else if (command === "find" || command === "grep") run(command);
-  else element("#pending").textContent = `Unknown command: ${command}. Try :help`;
+  const execute = commands.get(command);
+  closeCommandLine();
+  if (execute) execute();
+  else if (command) element("#pending").textContent = `Unknown command: ${command}. Try :help`;
 });
 
+commandInput.addEventListener("input", () => suggestCommands());
+commandForm.addEventListener("focusout", event => {
+  if (commandForm.hidden) return;
+  if (!(event.relatedTarget instanceof Node) || !commandForm.contains(event.relatedTarget)) closeCommandLine();
+});
 commandInput.addEventListener("keydown", event => {
   event.stopPropagation();
-  if (event.key === "Escape") commandForm.hidden = true;
+  if (event.isComposing || event.metaKey || event.altKey) return;
+  const key = event.ctrlKey ? `Ctrl-${event.key}` : event.key;
+  if (key === "Escape") closeCommandLine();
+  else if (key === "Tab") cycleCompletion(event.shiftKey ? -1 : 1);
+  else if (key === "ArrowDown" || key === "Ctrl-n") cycleCompletion(1);
+  else if (key === "ArrowUp" || key === "Ctrl-p") cycleCompletion(-1);
+  else return;
+  event.preventDefault();
 });
 
 input.addEventListener("input", filterFiles);
@@ -579,11 +688,8 @@ function handleKey(key: string) {
   } else if (sequence === "g") showKeys(sequence);
   else if (sequence === "gt") cycleTab(1);
   else if (sequence === "gT") cycleTab(-1);
-  else if (key === ":") {
-    commandForm.hidden = false;
-    commandInput.value = "";
-    commandInput.focus();
-  } else if (key === "Escape") run("home");
+  else if (key === ":") openCommandLine();
+  else if (key === "Escape") run("home");
   else if (key === "q") closeTab();
   else if (key === "?") run("help");
   else if (key === "m") run("markdown");
@@ -600,7 +706,7 @@ function restoreLocation() {
   const hash = location.hash.slice(1);
   const file = files.find(entry => entry.name === hash && entry.name !== "resume.pdf");
   if (dialog.open) dialog.close();
-  commandForm.hidden = true;
+  closeCommandLine();
   if (hash === "contact" || hash === "contact.json") {
     if (!contactDialog.open) run("contact");
     return;

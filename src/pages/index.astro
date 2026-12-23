@@ -21,6 +21,7 @@ const menu = [
   ["help", "help", "keymaps", "?"],
 ] as const;
 const keymaps = [
+  [":", "Command completion", "Type a command to filter suggestions. Tab and Shift-Tab, the arrow keys or Ctrl-n and Ctrl-p cycle matches. Press Enter or click to run. Esc cancels."],
   ["Space", "Shortcut guide", "Press Space or click Shortcuts to see the next keys. Press f for Find, Backspace to go back, or Esc to dismiss."],
   ["Space f f", "Find files", "Search portfolio filenames. Type mxsh to match projects/mux-sesh.md. Space f F also works."],
   ["Space f G", "Search text", "Search all files for text such as tmux. Enter jumps to the matching line. Space f g also works."],
@@ -95,6 +96,13 @@ const files: { name: string; lines: Line[] }[] = [
   ] },
 ];
 
+const mobileHints: Record<string, string> = {
+  projects: `${files.filter(file => file.name.startsWith("projects/")).length} files`,
+  experience: `${experience.length} roles`,
+  education: `${education.length} entries`,
+  resume: "PDF ↗",
+};
+
 const codeFiles = [
   {
     name: "whoami.lua",
@@ -143,7 +151,7 @@ function codeTokens(line: string) {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="description" content={profile.about} />
     <link rel="icon" href="/favicon.ico" />
     <title>{profile.fullName} — quietghost.nvim</title>
@@ -168,8 +176,9 @@ function codeTokens(line: string) {
           {menu.map(([command, action, label, key]) => (
             <button data-key={key} data-action={action} data-command={command}>
               <span class="type-hint">type</span>
-              <span><b>:</b>{command}<b>&lt;Enter&gt;</b></span>
-              <span>{label}</span>
+              <span><b>:</b>{command}<b class="enter-hint">&lt;Enter&gt;</b></span>
+              <span class="desktop-hint">{label}</span>
+              <span class="mobile-hint">{mobileHints[command] ?? label}</span>
             </button>
           ))}
         </nav>
@@ -188,6 +197,7 @@ function codeTokens(line: string) {
           <button id="back-keys"><kbd>⌫</kbd> back</button>
         </div>
       </fieldset>
+      <button type="button" id="open-command" data-action="cmdline" aria-label="Open command line"><kbd>:</kbd> Command</button>
       <div class="status">
         <button data-action="home" aria-label="Return to start screen">◆</button>
         <span id="size"></span>
@@ -199,6 +209,7 @@ function codeTokens(line: string) {
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5" />
           </svg>
+          <span>Find files</span>
         </button>
       </div>
       <div class="command">
@@ -206,7 +217,11 @@ function codeTokens(line: string) {
         <span id="pending" aria-live="polite"></span>
         <button id="shortcuts" aria-expanded="false" aria-controls="which-key"><kbd>Space</kbd> Shortcuts</button>
         <form id="ex" hidden>
-          <label>:<input aria-label="Command" autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
+          <div id="command-completions" role="listbox" aria-label="Command suggestions" hidden></div>
+          <label>:<input
+            aria-label="Command" enterkeyhint="go" role="combobox" aria-autocomplete="list" aria-expanded="false"
+            aria-controls="command-completions" autocomplete="off" spellcheck="false" autocapitalize="off"
+          /></label>
         </form>
       </div>
     </footer>
@@ -218,7 +233,7 @@ function codeTokens(line: string) {
         </fieldset>
         <fieldset class="prompt">
           <legend id="picker-name">Search Files</legend>
-          <label><input type="text" role="combobox" aria-labelledby="picker-name" aria-controls="results" aria-expanded="true" autocomplete="off" autocapitalize="off" spellcheck="false" /><output></output></label>
+          <label><input type="text" role="combobox" placeholder="Filter…" aria-labelledby="picker-name" aria-controls="results" aria-expanded="true" autocomplete="off" autocapitalize="off" spellcheck="false" /><output></output></label>
         </fieldset>
         <fieldset class="preview">
           <legend id="preview-title">Preview</legend>

@@ -289,18 +289,85 @@ const sendContactEmail = async (
   }
 };
 
-const ownerEmailHtml = (
-  safeName: string,
-  safeEmail: string,
-  safeMessage: string,
-): string => `
-  <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; color: #111827;">
-    <h2 style="margin: 0 0 12px;">New Contact Form Submission</h2>
-    <p style="margin: 0 0 8px;"><strong>Name:</strong> ${safeName}</p>
-    <p style="margin: 0 0 8px;"><strong>Email:</strong> ${safeEmail}</p>
-    <p style="margin: 0;"><strong>Message:</strong><br />${safeMessage}</p>
-  </div>
-`;
+// Allow long unbroken text to wrap in mail clients that ignore overflow-wrap.
+// Only the displayed HTML gets soft breaks; addresses, links and plain text stay intact.
+const emailText = (value: string) =>
+  escapeHtml(value.replace(/(\S{20})(?=\S)/gu, "$1\u200b"));
+
+const editorEmailHtml = (
+  filename: "inbox.md" | "thanks.md",
+  subject: string,
+  preview: string,
+  lines: readonly string[],
+): string => {
+  const mono = "'Cascadia Mono',Consolas,'Liberation Mono',Menlo,monospace";
+  const buffer = lines.map((line, index) => `
+    <tr>
+      <td aria-hidden="true" valign="top" width="34" align="right"
+          style="width:34px;color:#a5a0bc;font-family:${mono};font-size:14px;line-height:24px">${index + 1}</td>
+      <td valign="top" style="padding:0 16px;color:#e0def4;font-family:${mono};font-size:15px;line-height:24px">${line || "&nbsp;"}</td>
+    </tr>`).join("");
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body bgcolor="#232136" style="margin:0">
+    <div style="display:none;mso-hide:all">${escapeHtml(preview)}</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#232136">
+      <tr><td align="center" style="padding:16px 0">
+        <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
+          <tr><td bgcolor="#2a273f">
+            <table role="presentation" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="padding:5px 16px;color:#e0def4;font:14px/20px ${mono}">nvim</td>
+                <td bgcolor="#c4a7e7" style="padding:5px 16px;color:#232136;font:bold 14px/20px ${mono}">${filename}</td>
+              </tr>
+            </table>
+          </td></tr>
+          <tr><td style="padding:18px 0 26px">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              ${buffer}
+            </table>
+          </td></tr>
+          <tr><td bgcolor="#2a273f" style="border-left:5px solid #eb6f92;border-right:5px solid #eb6f92;padding:4px 10px">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" aria-hidden="true">
+              <tr>
+                <td style="color:#c4a7e7;font:13px/20px ${mono}">◆ ${filename}</td>
+                <td align="right" style="color:#e0def4;font:13px/20px ${mono}">100% &nbsp; <span style="color:#c4a7e7">markdown</span></td>
+              </tr>
+            </table>
+          </td></tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td></tr>
+    </table>
+  </body>
+</html>`;
+};
+
+const ownerNotification = (name: string, email: string, message: string) => {
+  const sender = name.replace(/\s+/g, " ");
+  const subject = `Portfolio: ${sender}`;
+  const mailto = encodeURIComponent(email).replace("%40", "@");
+  const lines = [
+    `<span style="color:#9ccfd8">From</span> &nbsp;<strong style="color:#f6c177">${emailText(sender)}</strong>`,
+    `<span style="color:#9ccfd8">Email</span> <a style="color:#c4a7e7" href="mailto:${mailto}">${emailText(email)}</a>`,
+    "",
+    emailText(message).replaceAll("\n", "<br>"),
+  ];
+
+  return {
+    subject,
+    replyTo: email,
+    text: `From: ${sender} <${email}>\n\n${message}`,
+    html: editorEmailHtml("inbox.md", subject, message.slice(0, 120), lines),
+  };
+};
 
 // Keep the original message in the owner notification. The visitor may have
 // entered someone else's address.
@@ -310,62 +377,17 @@ const confirmationEmail = (name: string) => {
   const lines = [
     '<span style="color:#9ccfd8">✓</span> <strong style="color:#f6c177">Message received</strong>',
     "",
-    `Hi <span style="color:#c4a7e7">${escapeHtml(name)}</span>,`,
+    `Hi <span style="color:#c4a7e7">${emailText(name)}</span>,`,
     "",
     reply,
     "",
     '<span style="color:#9ccfd8">Kevin Sclafani</span>',
-    '<a href="https://quietghost.dev/" style="color:#c4a7e7;text-underline-offset:3px">quietghost.dev ↗</a>',
+    '<a href="https://quietghost.dev/" style="color:#c4a7e7">quietghost.dev ↗</a>',
   ];
-  const mono = "'Cascadia Mono',Consolas,'Liberation Mono',Menlo,monospace";
-  const buffer = lines.map((line, index) => `
-    <tr>
-      <td aria-hidden="true" valign="top" width="34" align="right"
-          style="width:34px;color:#a5a0bc;font-family:${mono};font-size:14px;line-height:24px">${index + 1}</td>
-      <td valign="top" style="padding:0 16px;color:#e0def4;font-family:${mono};font-size:15px;line-height:24px;overflow-wrap:anywhere;word-break:break-word">${line || "&nbsp;"}</td>
-    </tr>`).join("");
-
   return {
     subject,
     text: `Hi ${name},\n\n${reply}\n\nKevin Sclafani\nhttps://quietghost.dev`,
-    html: `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${subject}</title>
-  </head>
-  <body style="margin:0;padding:0;background:#232136;color:#e0def4">
-    <div style="display:none;max-height:0;overflow:hidden">I got your message through quietghost.dev.</div>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#232136">
-      <tr><td align="center" style="padding:16px 0">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;table-layout:fixed">
-          <tr><td bgcolor="#2a273f">
-            <table role="presentation" cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="padding:5px 16px;color:#e0def4;font:14px/20px ${mono}">nvim</td>
-                <td bgcolor="#c4a7e7" style="padding:5px 16px;color:#232136;font:bold 14px/20px ${mono}">thanks.md</td>
-              </tr>
-            </table>
-          </td></tr>
-          <tr><td style="padding:18px 0 26px">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">
-              ${buffer}
-            </table>
-          </td></tr>
-          <tr><td bgcolor="#2a273f" style="border-left:5px solid #eb6f92;border-right:5px solid #eb6f92;padding:4px 10px">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" aria-hidden="true">
-              <tr>
-                <td style="color:#c4a7e7;font:13px/20px ${mono}">◆ thanks.md</td>
-                <td align="right" style="color:#e0def4;font:13px/20px ${mono}">100% &nbsp; <span style="color:#c4a7e7">markdown</span></td>
-              </tr>
-            </table>
-          </td></tr>
-        </table>
-      </td></tr>
-    </table>
-  </body>
-</html>`,
+    html: editorEmailHtml("thanks.md", subject, "I got your message through quietghost.dev.", lines),
   };
 };
 
@@ -537,17 +559,11 @@ export const POST: APIRoute = async (context) => {
     );
   }
 
-  const safeName = escapeHtml(name);
-  const safeEmail = escapeHtml(email);
-  const safeMessage = escapeHtml(message).replaceAll("\n", "<br />");
-
   try {
     await sendContactEmail(mailer, {
       from: `Portfolio Contact <${fromEmail}>`,
       to: [toEmail],
-      subject: `New Contact Form Message from ${name}`,
-      replyTo: email,
-      html: ownerEmailHtml(safeName, safeEmail, safeMessage),
+      ...ownerNotification(name, email, message),
     });
 
     let warning = "";

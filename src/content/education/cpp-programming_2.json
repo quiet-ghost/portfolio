@@ -1,0 +1,18 @@
+{
+  "order": 60,
+  "title": "C++ Programming II",
+  "institution": "Gwinnett Technical College",
+  "term": "Spring 2027",
+  "status": "in-progress",
+  "kind": "course",
+  "skills": [
+    "Classes and Objects",
+    "Inheritance",
+    "Overloading",
+    "Polymorphism",
+    "I/O Streams",
+    "Containers",
+    "Exception Handling"
+  ],
+  "description": "Builds on C++ Programming I with object-oriented programming using classes, inheritance, overloading, and polymorphism. Covers I/O streams, containers, and exception handling."
+}
