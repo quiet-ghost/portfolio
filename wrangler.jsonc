@@ -8,9 +8,6 @@
     "binding": "ASSETS",
     "directory": "./dist",
   },
-  "vars": {
-    "CONTACT_EMAIL_PROVIDER": "nightmail"
-  },
   "workers_dev": false,
   "preview_urls": false,
   "observability": {

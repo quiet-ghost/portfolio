@@ -6,9 +6,10 @@
     "dev": "astro dev --host",
     "stage": "bun run build && wrangler dev",
     "build": "astro build",
-    "preview": "astro preview",
+    "preview": "bun run stage",
     "deploy": "astro build && wrangler deploy",
     "check": "astro check",
+    "test": "bun test ./tests/contact-api.test.js && playwright test",
     "lint": "astro check",
     "cf:typegen": "wrangler types"
   },
@@ -18,6 +19,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.6",
     "@astrojs/cloudflare": "^12.6.7",
+    "@playwright/test": "1.63.0",
     "astro": "^5.14.0",
     "typescript": "^5",
     "wrangler": "^4.49.0"

@@ -4,7 +4,6 @@ import type { APIRoute } from "astro";
 
 export const prerender = false;
 
-const RESEND_ENDPOINT = "https://api.resend.com/emails";
 const TURNSTILE_VERIFY_ENDPOINT =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const TURNSTILE_ACTION = "contact_form";
@@ -17,11 +16,10 @@ type RateLimitState = {
 };
 
 const requestRateLimitStore = new Map<string, RateLimitState>();
+let nextRateLimitCleanup = 0;
 
 type RuntimeEnv = {
-  CONTACT_EMAIL_PROVIDER?: string;
   NIGHTMAIL_API_KEY?: string;
-  RESEND_API_KEY?: string;
   CONTACT_FROM_EMAIL?: string;
   CONTACT_TO_EMAIL?: string;
   CONTACT_AUTO_REPLY_FROM_EMAIL?: string;
@@ -100,6 +98,13 @@ const consumeRateLimit = ({
 }): { allowed: boolean; retryAfterSeconds: number } => {
   const now = Date.now();
   const windowMs = windowSeconds * 1000;
+  // New visitors may be the only traffic. Sweep before any early return.
+  if (now >= nextRateLimitCleanup) {
+    nextRateLimitCleanup = now + Math.min(windowMs, 60_000);
+    for (const [entryKey, entry] of requestRateLimitStore) {
+      if (now >= entry.resetAt) requestRateLimitStore.delete(entryKey);
+    }
+  }
   const current = requestRateLimitStore.get(key);
 
   if (!current || now >= current.resetAt) {
@@ -118,14 +123,6 @@ const consumeRateLimit = ({
   }
 
   current.count += 1;
-  requestRateLimitStore.set(key, current);
-
-  if (requestRateLimitStore.size > 1000) {
-    for (const [entryKey, entry] of requestRateLimitStore.entries()) {
-      if (now >= entry.resetAt) requestRateLimitStore.delete(entryKey);
-    }
-  }
-
   return { allowed: true, retryAfterSeconds: 0 };
 };
 
@@ -223,11 +220,6 @@ const verifyTurnstileToken = async ({
   }
 };
 
-type ContactMailer = {
-  provider: "nightmail" | "resend";
-  apiKey: string;
-};
-
 type ContactEmail = {
   from: string;
   to: string[];
@@ -237,55 +229,25 @@ type ContactEmail = {
   replyTo?: string;
 };
 
-const getContactMailer = (env: RuntimeEnv): ContactMailer | undefined => {
-  const provider =
-    asString(env.CONTACT_EMAIL_PROVIDER) ||
-    asString(import.meta.env.CONTACT_EMAIL_PROVIDER) ||
-    "nightmail";
-  if (provider !== "resend" && provider !== "nightmail") return;
-
-  const apiKey = provider === "nightmail"
-    ? asString(env.NIGHTMAIL_API_KEY) || (import.meta.env.DEV ? asString(import.meta.env.NIGHTMAIL_API_KEY) : "")
-    : asString(env.RESEND_API_KEY) || asString(import.meta.env.RESEND_API_KEY);
-  if (apiKey) return { provider, apiKey };
-};
-
 const sendContactEmail = async (
-  { provider, apiKey }: ContactMailer,
+  apiKey: string,
   { replyTo, ...message }: ContactEmail,
 ): Promise<void> => {
-  if (provider === "nightmail") {
-    const client = createClient({
-      baseUrl: "https://nightmail.dev",
-      auth: (scheme) => scheme.scheme === "bearer" ? apiKey : undefined,
-    });
-    const result = await sendEmail({
-      client,
-      body: {
-        ...message,
-        kind: "transactional",
-        tracking: false,
-        ...(replyTo ? { replyTo: [replyTo] } : {}),
-      },
-    });
-    if (result.error || result.response?.status !== 202) {
-      throw new Error(`Nightmail rejected the contact email (HTTP ${result.response?.status ?? "unavailable"})`);
-    }
-    return;
-  }
-
-  const response = await fetch(RESEND_ENDPOINT, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ ...message, reply_to: replyTo }),
+  const client = createClient({
+    baseUrl: "https://nightmail.dev",
+    auth: (scheme) => scheme.scheme === "bearer" ? apiKey : undefined,
   });
-
-  // Never retry through the other provider: a queued send could be duplicated.
-  if (!response.ok) {
-    throw new Error(`${provider} rejected the contact email (HTTP ${response.status})`);
+  const result = await sendEmail({
+    client,
+    body: {
+      ...message,
+      kind: "transactional",
+      tracking: false,
+      ...(replyTo ? { replyTo: [replyTo] } : {}),
+    },
+  });
+  if (result.error || result.response?.status !== 202) {
+    throw new Error(`Nightmail rejected the contact email (HTTP ${result.response?.status ?? "unavailable"})`);
   }
 };
 
@@ -391,10 +353,14 @@ const confirmationEmail = (name: string) => {
   };
 };
 
+const contactError = (status: number, error: string, headers?: HeadersInit) =>
+  Response.json({ success: false, error }, { status, headers });
+
 export const POST: APIRoute = async (context) => {
   const runtimeEnv = getRuntimeEnv(context);
 
-  const mailer = getContactMailer(runtimeEnv);
+  const apiKey = asString(runtimeEnv.NIGHTMAIL_API_KEY) ||
+    (import.meta.env.DEV ? asString(import.meta.env.NIGHTMAIL_API_KEY) : "");
   const fromEmail =
     asString(runtimeEnv.CONTACT_FROM_EMAIL) ||
     asString(import.meta.env.CONTACT_FROM_EMAIL);
@@ -425,24 +391,12 @@ export const POST: APIRoute = async (context) => {
     3600,
   );
 
-  if (!mailer || !fromEmail || !isValidEmail(toEmail)) {
-    return Response.json(
-      {
-        success: false,
-        error: "Contact is temporarily unavailable. Please try again later.",
-      },
-      { status: 503 },
-    );
+  if (!apiKey || !fromEmail || !isValidEmail(toEmail)) {
+    return contactError(503, "Contact is temporarily unavailable. Please try again later.");
   }
 
   if (!turnstileSecret) {
-    return Response.json(
-      {
-        success: false,
-        error: "Verification is not configured yet. Try again shortly.",
-      },
-      { status: 503 },
-    );
+    return contactError(503, "Verification is not configured yet. Try again shortly.");
   }
 
   const rateLimitCheck = consumeRateLimit({
@@ -452,41 +406,20 @@ export const POST: APIRoute = async (context) => {
   });
 
   if (!rateLimitCheck.allowed) {
-    return Response.json(
-      {
-        success: false,
-        error: "Too many contact attempts. Please wait and retry.",
-      },
-      {
-        status: 429,
-        headers: {
-          "retry-after": String(rateLimitCheck.retryAfterSeconds),
-        },
-      },
-    );
+    return contactError(429, "Too many contact attempts. Please wait and retry.", {
+      "retry-after": String(rateLimitCheck.retryAfterSeconds),
+    });
   }
 
   let rawBody: unknown;
   try {
     rawBody = await context.request.json();
   } catch {
-    return Response.json(
-      {
-        success: false,
-        error: "Invalid request body.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Invalid request body.");
   }
 
   if (!rawBody || typeof rawBody !== "object") {
-    return Response.json(
-      {
-        success: false,
-        error: "Invalid request payload.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Invalid request payload.");
   }
 
   const body = rawBody as Record<string, unknown>;
@@ -502,43 +435,19 @@ export const POST: APIRoute = async (context) => {
     asString(body.turnstileToken) || asString(body["cf-turnstile-response"]);
 
   if (name.length < 2 || name.length > 80) {
-    return Response.json(
-      {
-        success: false,
-        error: "Name must be between 2 and 80 characters.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Name must be between 2 and 80 characters.");
   }
 
   if (!isValidEmail(email) || email.length > 254) {
-    return Response.json(
-      {
-        success: false,
-        error: "Please provide a valid email address.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Please provide a valid email address.");
   }
 
   if (message.length < 8 || message.length > 4000) {
-    return Response.json(
-      {
-        success: false,
-        error: "Message must be between 8 and 4000 characters.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Message must be between 8 and 4000 characters.");
   }
 
   if (!turnstileToken) {
-    return Response.json(
-      {
-        success: false,
-        error: "Please complete the verification challenge.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, "Please complete the verification challenge.");
   }
 
   const remoteIp = asString(context.request.headers.get("cf-connecting-ip"));
@@ -550,49 +459,34 @@ export const POST: APIRoute = async (context) => {
   });
 
   if (!turnstileResult.ok) {
-    return Response.json(
-      {
-        success: false,
-        error: turnstileResult.error || "Verification failed.",
-      },
-      { status: 400 },
-    );
+    return contactError(400, turnstileResult.error || "Verification failed.");
   }
 
   try {
-    await sendContactEmail(mailer, {
+    await sendContactEmail(apiKey, {
       from: `Portfolio Contact <${fromEmail}>`,
       to: [toEmail],
       ...ownerNotification(name, email, message),
     });
 
-    let warning = "";
+    if (autoReplyFromEmail.toLowerCase() === toEmail.toLowerCase()) {
+      return Response.json({ success: true, warning: "auto-reply unavailable" });
+    }
 
     try {
-      if (autoReplyFromEmail.toLowerCase() === toEmail.toLowerCase()) {
-        return Response.json({ success: true, warning: "auto-reply unavailable" });
-      }
-      await sendContactEmail(mailer, {
+      await sendContactEmail(apiKey, {
         from: `Kevin Sclafani <${autoReplyFromEmail}>`,
         to: [email],
         ...confirmationEmail(name),
       });
     } catch {
-      warning = "auto-reply failed to send";
+      console.error("Contact notification accepted; confirmation failed.");
+      return Response.json({ success: true, warning: "auto-reply failed to send" });
     }
 
-    return Response.json(
-      warning ? { success: true, warning } : { success: true },
-      { status: 200 },
-    );
+    return Response.json({ success: true });
   } catch (error) {
     console.error("contact submission failed", error);
-    return Response.json(
-      {
-        success: false,
-        error: "Unable to send message right now. Please try again shortly.",
-      },
-      { status: 502 },
-    );
+    return contactError(502, "Unable to send message right now. Please try again shortly.");
   }
 };

@@ -1,5 +1,4 @@
 const TURNSTILE_CONFIG_ENDPOINT = "/api/turnstile";
-const TURNSTILE_SCRIPT_ID = "cf-turnstile-script";
 const TURNSTILE_ACTION = "contact_form";
 
 type TurnstileRenderOptions = {
@@ -26,54 +25,24 @@ declare global {
   }
 }
 
-let turnstileScriptPromise: Promise<TurnstileApi | null> | null = null;
-
 const loadTurnstileApi = async (): Promise<TurnstileApi | null> => {
   if (window.turnstile) return window.turnstile;
-  if (turnstileScriptPromise) return turnstileScriptPromise;
-
-  turnstileScriptPromise = new Promise((resolve) => {
-    const existingScript = document.getElementById(
-      TURNSTILE_SCRIPT_ID,
-    );
-
-    if (existingScript) {
-      existingScript.addEventListener(
-        "load",
-        () => resolve(window.turnstile ?? null),
-        { once: true },
-      );
-      existingScript.addEventListener("error", () => resolve(null), {
-        once: true,
-      });
-      return;
-    }
-
+  return new Promise(resolve => {
     const script = document.createElement("script");
-    script.id = TURNSTILE_SCRIPT_ID;
-    script.src =
-      "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve(window.turnstile ?? null);
-    script.onerror = () => {
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    const failed = () => {
       script.remove();
-      turnstileScriptPromise = null;
       resolve(null);
     };
+    script.onerror = failed;
+    script.onload = () => window.turnstile ? resolve(window.turnstile) : failed();
     document.head.append(script);
   });
-
-  return turnstileScriptPromise;
 };
 
 const fetchTurnstileSiteKey = async (): Promise<string> => {
   try {
-    const response = await fetch(TURNSTILE_CONFIG_ENDPOINT, {
-      headers: {
-        accept: "application/json",
-      },
-    });
+    const response = await fetch(TURNSTILE_CONFIG_ENDPOINT);
 
     if (!response.ok) return "";
 
@@ -86,27 +55,28 @@ const fetchTurnstileSiteKey = async (): Promise<string> => {
 };
 
 /** Attach once per page; initialize verification only when the form becomes visible. */
-export function bindContactForm(onSent?: (autoReplyFailed: boolean) => void) {
+export function bindContactForm(onSent: (autoReplyFailed: boolean) => void) {
   const contactFormEl = document.querySelector("[data-contact-form]");
   if (!(contactFormEl instanceof HTMLFormElement)) throw new Error("Missing contact form.");
   const contactStatusEl = contactFormEl.querySelector("[data-contact-status]");
+  const sendError = contactFormEl.querySelector("[data-send-error]");
+  if (!sendError) throw new Error("Missing contact delivery status.");
   const turnstileSlotEl = contactFormEl.querySelector("[data-turnstile-slot]");
+  if (!(turnstileSlotEl instanceof HTMLElement)) throw new Error("Missing verification slot.");
   let turnstileWidgetId: string | null = null;
   let turnstileToken = "";
-  let turnstileReady = false;
   let turnstileFailureMessage = "";
   let turnstileInitInFlight: Promise<void> | null = null;
 
   const setContactStatus = (
     message: string,
-    tone: "muted" | "pending" | "success" | "error" = "muted",
+    tone: "muted" | "success" | "error" = "muted",
   ): void => {
     if (!(contactStatusEl instanceof HTMLElement)) return;
 
     contactStatusEl.textContent = message;
-    contactStatusEl.classList.remove("is-pending", "is-success", "is-error");
+    contactStatusEl.classList.remove("is-success", "is-error");
 
-    if (tone === "pending") contactStatusEl.classList.add("is-pending");
     if (tone === "success") contactStatusEl.classList.add("is-success");
     if (tone === "error") contactStatusEl.classList.add("is-error");
   };
@@ -124,79 +94,61 @@ export function bindContactForm(onSent?: (autoReplyFailed: boolean) => void) {
     return "verification error. please retry";
   };
 
-  const initContactTurnstile = async (): Promise<void> => {
-    if (!(turnstileSlotEl instanceof HTMLElement)) return;
-
-    if (turnstileReady && turnstileWidgetId) return;
-
-    if (turnstileInitInFlight) {
-      await turnstileInitInFlight;
+  const renderVerification = async (slot: HTMLElement) => {
+    setContactStatus("Loading verification…");
+    const siteKey = await fetchTurnstileSiteKey();
+    if (!siteKey) {
+      setContactStatus("Verification is unavailable. Try again later or use a social link.", "error");
+      return;
+    }
+    const api = await loadTurnstileApi();
+    if (!api) {
+      setContactStatus("Verification failed to load. Retry in a moment.", "error");
       return;
     }
 
-    const initTask = async (): Promise<void> => {
-      turnstileFailureMessage = "";
-      setContactStatus("loading verification...", "pending");
+    setContactStatus("Complete verification, then send.");
+    try {
+      turnstileWidgetId = api.render(slot, {
+        sitekey: siteKey,
+        theme: "dark",
+        action: TURNSTILE_ACTION,
+        callback: token => {
+          turnstileToken = token;
+          turnstileFailureMessage = "";
+          if (!submitting && !sendError.textContent) setContactStatus("Verification complete.", "success");
+        },
+        "expired-callback": () => {
+          turnstileToken = "";
+          setContactStatus("Verification expired. Please retry.", "error");
+        },
+        "error-callback": code => {
+          turnstileToken = "";
+          turnstileFailureMessage = turnstileClientErrorMessage(code);
+          setContactStatus(turnstileFailureMessage, "error");
+        },
+      });
+    } catch {
+      setContactStatus("Verification failed to initialize. Please retry.", "error");
+    }
+  };
 
-      const siteKey = await fetchTurnstileSiteKey();
-      if (!siteKey) {
-        turnstileFailureMessage =
-          "Verification is unavailable. Try again later or use a social link.";
-        setContactStatus(turnstileFailureMessage, "error");
-        return;
-      }
-
-      const turnstileApi = await loadTurnstileApi();
-      if (!turnstileApi) {
-        turnstileFailureMessage =
-          "verification failed to load. retry in a moment";
-        setContactStatus(turnstileFailureMessage, "error");
-        return;
-      }
-
-      try {
-        turnstileWidgetId = turnstileApi.render(turnstileSlotEl, {
-          sitekey: siteKey,
-          theme: "dark",
-          action: TURNSTILE_ACTION,
-          callback: (token: string) => {
-            turnstileToken = token;
-            turnstileFailureMessage = "";
-            if (!submitting && !contactStatusEl?.classList.contains("is-success")) {
-              setContactStatus("Verification complete.", "success");
-            }
-          },
-          "expired-callback": () => {
-            turnstileToken = "";
-            setContactStatus("verification expired. please retry", "error");
-          },
-          "error-callback": (errorCode?: string) => {
-            turnstileToken = "";
-            turnstileFailureMessage = turnstileClientErrorMessage(errorCode);
-            setContactStatus(turnstileFailureMessage, "error");
-          },
-        });
-
-        turnstileReady = true;
-        if (!turnstileToken) setContactStatus("Complete verification, then send.", "muted");
-      } catch {
-        turnstileFailureMessage = "verification failed to initialize";
-        setContactStatus(turnstileFailureMessage, "error");
-      }
-    };
-
-    turnstileInitInFlight = initTask().finally(() => {
+  // Opening the dialog and submitting it can both request the same widget.
+  const initContactTurnstile = async () => {
+    if (turnstileWidgetId) return;
+    return turnstileInitInFlight ??= renderVerification(turnstileSlotEl).finally(() => {
       turnstileInitInFlight = null;
     });
-    await turnstileInitInFlight;
   };
 
   const submitButton = contactFormEl.querySelector("button[type=submit]");
+  const fields = contactFormEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input[required], textarea[required]");
   let submitting = false;
 
   contactFormEl.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitting) return;
+    sendError.textContent = "";
     const formData = new FormData(contactFormEl);
     const field = (name: string) => String(formData.get(name) ?? "").trim();
     const company = field("company");
@@ -204,11 +156,12 @@ export function bindContactForm(onSent?: (autoReplyFailed: boolean) => void) {
     const email = field("email");
     const message = field("message");
     if (company || name.length < 2 || !email || message.length < 8) {
-      setContactStatus("Enter your name, email and a message of at least 8 characters.", "error");
+      sendError.textContent = "Enter your name, email and a message of at least 8 characters.";
       return;
     }
 
     submitting = true;
+    fields.forEach(field => { field.readOnly = true; });
     if (submitButton instanceof HTMLButtonElement) submitButton.disabled = true;
     try {
       await initContactTurnstile();
@@ -221,9 +174,9 @@ export function bindContactForm(onSent?: (autoReplyFailed: boolean) => void) {
         setContactStatus(turnstileFailureMessage || "Complete the verification first.", "error");
         return;
       }
-      setContactStatus("Sending message…", "pending");
+      setContactStatus("Sending message…");
       try {
-        const response = await fetch("/api/contact", {
+        const response = await fetch(contactFormEl.action, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({ name, email, message, company, turnstileToken: token }),
@@ -233,28 +186,21 @@ export function bindContactForm(onSent?: (autoReplyFailed: boolean) => void) {
             !("success" in result) || result.success !== true) {
           const error = result && typeof result === "object" && "error" in result && typeof result.error === "string"
             ? result.error : "Message not sent. Please try again.";
-          setContactStatus(error, "error");
+          sendError.textContent = error;
           return;
         }
         contactFormEl.reset();
-        const autoReplyFailed = "warning" in result;
-        if (onSent) {
-          setContactStatus("", "muted");
-          onSent(autoReplyFailed);
-        } else {
-          setContactStatus(
-            autoReplyFailed ? "Message sent. Your confirmation email could not be sent." : "Message sent. Thanks for reaching out!",
-            "success",
-          );
-        }
+        onSent("warning" in result);
       } catch {
-        setContactStatus("Delivery unconfirmed. Check your connection and try again.", "error");
+        sendError.textContent = "Delivery unconfirmed. Check your connection and try again.";
       } finally {
+        setContactStatus("");
         turnstileToken = "";
         api.reset(widget);
       }
     } finally {
       submitting = false;
+      fields.forEach(field => { field.readOnly = false; });
       if (submitButton instanceof HTMLButtonElement) submitButton.disabled = false;
     }
   });

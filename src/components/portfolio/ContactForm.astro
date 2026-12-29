@@ -1,7 +1,7 @@
 <form class="contact-form" data-contact-form method="post" action="/api/contact">
-  <label hidden aria-hidden="true" class="contact-honeypot">
+  <label hidden>
     Company
-    <input name="company" type="text" tabindex="-1" autocomplete="off" />
+    <input name="company" type="text" autocomplete="off" />
   </label>
   <label>
     <span>Name</span>
@@ -15,9 +15,8 @@
     <span>Message</span>
     <textarea name="message" rows="6" minlength="8" maxlength="4000" placeholder="What’s on your mind?" required></textarea>
   </label>
-  <div class="turnstile-wrap">
-    <div class="turnstile-slot" data-turnstile-slot></div>
-  </div>
+  <div class="turnstile-wrap" data-turnstile-slot></div>
   <button type="submit">Send message</button>
-  <p class="line muted contact-status" data-contact-status role="status" aria-live="polite"></p>
+  <p class="contact-status is-error" data-send-error role="alert"></p>
+  <p class="contact-status" data-contact-status role="status" aria-live="polite"></p>
 </form>

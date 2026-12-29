@@ -28,7 +28,6 @@ button:hover, #dashboard button.current { color: var(--text); background: var(--
 body { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
 main { position: relative; overflow: auto; display: flex; }
 .tabline, .status, .command { display: flex; align-items: center; min-height: 1.35em; }
-.tabline { min-width: 0; }
 .tabline button { padding: 0 2ch; }
 .tabline [data-active] { background: var(--iris); color: var(--base); font-weight: bold; }
 .tabline [data-active] button:hover { background: var(--foam); color: var(--base); }
@@ -83,7 +82,7 @@ main { position: relative; overflow: auto; display: flex; }
   #command-completions button::before { display: none; }
   #command-completions button::after { margin-left: auto; }
 }
-@media (pointer: coarse) {
+@media (max-width: 720px), (pointer: coarse) {
   #command-completions button { min-height: 44px; }
 }
 
@@ -111,12 +110,10 @@ footer { position: relative; }
 #key-options button { display: flex; align-items: center; gap: 1ch; text-align: left; color: var(--gold); }
 #key-options kbd { color: var(--iris); font-weight: normal; }
 #key-options kbd::after { content: " →"; color: var(--subtle); }
-#key-options button:hover { background: var(--overlay); }
 #key-options .group { color: var(--foam); }
 .key-actions { display: flex; justify-content: center; gap: 2ch; margin-top: .3em; color: var(--secondary); }
-.key-actions kbd { font-size: .84em; }
 @media (max-width: 720px) {
-  #key-options button, .key-actions button, #shortcuts { min-height: 42px; }
+  #key-options button, .key-actions button { min-height: 42px; }
   #visual-mode[data-selecting]::after { content: "  y copy"; }
   #key-options { max-height: 50dvh; }
 }
@@ -147,12 +144,12 @@ ol { list-style: none; padding: 0 0 1em; }
 }
 li {
   position: relative;
-  padding-left: var(--gutter, 7ch);
+  padding-left: var(--gutter, 0);
   min-height: 1.45em;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-li::before {
+#buffer li::before {
   content: attr(data-number);
   position: absolute;
   left: 1ch;
@@ -236,7 +233,6 @@ output { color: var(--secondary); }
 #results button {
   flex-shrink: 0;
   text-align: left;
-  width: 100%;
   padding: 0 1ch 0 3ch;
   overflow: hidden;
   white-space: nowrap;
@@ -254,8 +250,6 @@ output { color: var(--secondary); }
 #results [aria-selected="true"] { font-weight: bold; background: var(--overlay); }
 mark { color: var(--gold); text-decoration: underline; background: transparent; }
 #preview { overscroll-behavior: contain; }
-#preview li { padding-left: 0; }
-#preview li::before { content: none; }
 #preview .help-topic { margin-bottom: 2em; overflow-wrap: anywhere; }
 .help-topic h2 {
   border-top: 3px double var(--foam);
@@ -302,7 +296,6 @@ mark { color: var(--gold); text-decoration: underline; background: transparent; 
     color: var(--foam);
   }
   nav button + button { border-top: 1px solid var(--overlay); }
-  nav button b { color: var(--iris); }
   nav .mobile-hint { display: inline; color: var(--secondary); font-size: .85rem; }
   .availability { font-size: .85rem; margin: .15rem 0 0; }
   .availability:last-child { color: var(--foam); }
@@ -335,13 +328,13 @@ mark { color: var(--gold); text-decoration: underline; background: transparent; 
   #format:disabled { display: none; }
   .status:has(#format:enabled:not([hidden])) button:last-child span { display: none; }
   #format { font-size: inherit; }
-  footer:has(#ex:not([hidden])) :is(#open-command, .status, #shortcuts) { display: none; }
-  footer:has(#visual-mode:not(:empty), #pending:not(:empty)) :is(#open-command, .status) { display: none; }
+  footer:has(#ex:not([hidden])) :is(#open-command, .status) { display: none; }
+  footer:has(#visual-mode:not(:empty)) :is(#open-command, .status),
+  footer:has(#pending:not(:empty)) .status { display: none; }
   #visual-mode, #pending { align-self: center; color: var(--foam); font-size: .85rem; }
   #visual-mode:not(:empty), #pending:not(:empty) { margin: 0 1ch; }
   #ex { display: flex; align-items: center; padding-inline: 1ch; }
   #ex label { width: 100%; }
-  #command-completions button { min-height: 44px; }
   #buffer { --gutter: 5ch; }
   #buffer li::before { left: 0; }
 
@@ -374,7 +367,7 @@ mark { color: var(--gold); text-decoration: underline; background: transparent; 
 @media (max-width: 720px) and (max-height: 440px) and (min-width: 520px) {
   #dashboard { width: min(100% - 2rem, 68ch); }
   nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
-  nav button { min-height: 44px; padding-inline: .2rem; }
+  nav button { padding-inline: .2rem; }
   nav button:nth-child(2) { border-top: 0; }
 }
 @media (min-width: 721px) and (max-height: 540px) {

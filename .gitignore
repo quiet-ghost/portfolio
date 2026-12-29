@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
 
 # production
 /build
@@ -51,7 +53,6 @@ yarn-error.log*
 
 # Local merge/conflict leftovers
 *sync-conflict*
-*.sync-conflict-*
 *.backup
 *.orig
 bun.lock

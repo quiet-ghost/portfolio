@@ -1,28 +1,14 @@
+import { bindCommandLine } from "./commandLine";
+import { element } from "./editorDom";
+import { bindFilePicker, type PortfolioFile } from "./filePicker";
 import { bindContactForm } from "./contactForm";
 import { createBufferSelection } from "./bufferSelection";
-
-function element(selector: string) {
-  const node = document.querySelector(selector);
-  if (!(node instanceof HTMLElement)) throw new Error(`Missing portfolio element: ${selector}`);
-  return node;
-}
 
 const dashboard = element("#dashboard");
 const buffer = element("#buffer");
 const visual = createBufferSelection(buffer, element("#visual-mode"));
 
-function pickerControls() {
-  const dialog = document.querySelector("#file-picker");
-  const input = dialog?.querySelector("input");
-  if (!(dialog instanceof HTMLDialogElement) || !input) throw new Error("Missing portfolio file picker.");
-  return { dialog, input };
-}
-
-const { dialog, input } = pickerControls();
-
-const contactPanel = element("#contact-dialog");
-if (!(contactPanel instanceof HTMLDialogElement)) throw new Error("Missing contact dialog.");
-const contactDialog = contactPanel;
+const contactDialog = element("#contact-dialog", HTMLDialogElement);
 const compose = element("#contact-compose");
 const sent = element("#contact-sent");
 const contactTitle = element("#contact-title");
@@ -60,7 +46,8 @@ contactDialog.addEventListener("close", () => {
   compose.hidden = false;
   contactTitle.textContent = "Contact";
   if (location.hash === "#contact" || location.hash === "#contact.json") {
-    history.replaceState(null, "", location.pathname + location.search);
+    const fileHash = activeTab ? `#${activeTab.file.name}` : "";
+    history.replaceState(null, "", location.pathname + location.search + fileHash);
   }
 });
 
@@ -70,13 +57,8 @@ const files = Array.from(document.querySelectorAll<HTMLTemplateElement>("templat
   template,
   lines: Array.from(template.content.querySelectorAll("li"), line => line.dataset.source ?? ""),
 }));
-type PortfolioFile = (typeof files)[number];
-type Picker = "find" | "projects" | "grep" | "current" | "help" | "buffers";
-type Match = { file: PortfolioFile; line: number; label: string };
+const filePicker = bindFilePicker(openFile);
 
-let picker: Picker = "find";
-let matches: Match[] = [];
-let selected = 0;
 let cursor = 0;
 type KeyHint = readonly [key: string, label: string];
 
@@ -277,143 +259,15 @@ function openFile(file: PortfolioFile, line?: number) {
   if (line === undefined) buffer.scrollTop = tab.scrollTop;
 }
 
-// Prefer contiguous matches, but allow abbreviations like "mxsh" for mux-sesh.
-function fuzzyScore(name: string, query: string) {
-  if (!query) return 0;
-  let last = -1;
-  let score = 0;
-  for (const char of query) {
-    const index = name.indexOf(char, last + 1);
-    if (index < 0) return -1;
-    score += index === last + 1 ? 3 : 1;
-    last = index;
-  }
-  return score;
-}
-
-function searchFiles(query: string): Match[] {
-  if (picker === "help") {
-    const file = files.find(entry => entry.name === "keymaps.md");
-    if (!file) return [];
-    return file.lines.flatMap((text, line) => {
-      if (!text.startsWith("## ")) return [];
-      const label = text.slice(3);
-      const score = fuzzyScore(label.toLowerCase(), query);
-      return score < 0 ? [] : [{ file, line, label, score }];
-    }).sort((a, b) => b.score - a.score);
-  }
-  if ((picker === "grep" && query) || picker === "current") {
-    const scope = picker === "current" ? files.filter(file => file === activeTab?.file) : files;
-    return scope.flatMap(file => file.lines.flatMap((text, line) =>
-      text.toLowerCase().includes(query) ? [{ file, line, label: `${file.name}:${line + 1}: ${text}` }] : []
-    ));
-  }
-  return files
-    .filter(file => picker !== "buffers" || openTabs.has(file))
-    .filter(file => picker !== "projects" || file.name.startsWith("projects/"))
-    .map(file => ({ file, line: 0, label: file.name, score: fuzzyScore(file.name.toLowerCase(), query) }))
-    .filter(match => match.score >= 0)
-    .sort((a, b) => b.score - a.score);
-}
-
-function highlight(index: number) {
-  const preview = element("#preview");
-  preview.replaceChildren();
-  input.removeAttribute("aria-activedescendant");
-  selected = index;
-  const match = matches[index];
-  if (!match) return;
-  for (const [i, row] of element("#results").querySelectorAll("button").entries()) {
-    row.setAttribute("aria-selected", String(i === index));
-    if (i === index) {
-      input.setAttribute("aria-activedescendant", row.id);
-      row.scrollIntoView({ block: "nearest" });
-    }
-  }
-  if (picker === "help") {
-    for (const [line, text] of match.file.lines.entries()) {
-      if (!text.startsWith("## ")) continue;
-      const [binding, heading] = text.slice(3).split("  ·  ");
-      const section = document.createElement("section");
-      section.className = "help-topic";
-      const title = document.createElement("h2");
-      title.textContent = heading;
-      const keys = document.createElement("kbd");
-      keys.textContent = binding;
-      if (line === match.line) keys.className = "selected";
-      title.append(keys);
-      const detail = document.createElement("p");
-      detail.textContent = match.file.lines[line + 1];
-      section.append(title, detail);
-      preview.append(section);
-    }
-    const tag = preview.querySelector("kbd.selected");
-    if (tag instanceof HTMLElement) preview.scrollTop = tag.offsetTop - preview.clientHeight / 4;
-    return;
-  }
-  preview.append(match.file.template.content.cloneNode(true));
-  const current = preview.querySelectorAll("li")[match.line];
-  current?.classList.add("current");
-  if (current) preview.scrollTop = current.offsetTop - preview.clientHeight / 3;
-}
-
-function choose(index: number) {
-  const match = matches[index];
-  if (!match) return;
-  if (picker === "find" && match.file.name === "keymaps.md") {
-    run("help");
-    return;
-  }
-  dialog.close();
-  const jump = picker === "help" || picker === "current" || (picker === "grep" && input.value.trim() !== "");
-  openFile(match.file, jump ? match.line : undefined);
-}
-
-function appendMatch(target: HTMLElement, label: string, query: string) {
-  let offset = 0;
-  for (const char of query) {
-    const index = label.toLowerCase().indexOf(char, offset);
-    if (index < 0) break;
-    const mark = document.createElement("mark");
-    mark.textContent = label[index];
-    target.append(label.slice(offset, index), mark);
-    offset = index + 1;
-  }
-  target.append(label.slice(offset));
-}
-
-function filterFiles() {
-  const query = input.value.trim().toLowerCase();
-  matches = searchFiles(query).reverse();
-  const results = element("#results");
-  results.textContent = matches.length ? "" : "No matches";
-  const total = picker === "grep" && query ? matches.length : searchFiles("").length;
-  element("output").textContent = `${matches.length} / ${total}`;
-  matches.forEach(({ label }, i) => {
-    const button = document.createElement("button");
-    button.id = `result-${i}`;
-    button.setAttribute("role", "option");
-    button.tabIndex = -1;
-    if (picker === "find" || picker === "projects" || picker === "buffers") {
-      button.className = `file ${label.split(".").pop()}`;
-    }
-    appendMatch(button, label, query);
-    button.onclick = () => choose(i);
-    results.append(button);
-  });
-  highlight(matches.length - 1);
-}
-
 function run(action: string) {
   showKeys("");
   visual.reset();
   if (action === "cmdline") {
-    openCommandLine();
-    suggestCommands(true);
+    commandLine.open(true);
   } else if (action === "contact") {
     openContact();
   } else if (action === "close") {
-    dialog.close();
+    filePicker.close();
   } else if (action === "home") {
     saveTab();
     activeTab = undefined;
@@ -429,38 +283,20 @@ function run(action: string) {
     moveCursor(0);
   } else if (action === "markdown" && activeTab?.file.name.endsWith(".md")) {
     const raw = buffer.classList.toggle("raw");
-    visual.load(0);
+    visual.load(visual.column);
     element("#format").textContent = raw ? "source" : "markdown";
-    buffer.focus({ preventScroll: true });
     moveCursor(cursor);
-  } else if (action === "find" || action === "projects" || action === "grep" || action === "current" || action === "help" || action === "buffers") {
-    picker = action === "current" && buffer.hidden ? "grep" : action;
-    element("#picker-name").textContent = {
-      find: "Search Files", projects: "Projects", grep: "Search Text", current: "Current Buffer", help: "Help", buffers: "Buffers",
-    }[picker];
-    element("#result-title").textContent = picker === "help" ? "Results" :
-      picker === "find" || picker === "projects" ? "Files" : "Matches";
-    element("#preview-title").textContent = picker === "help" ? "Help Preview" : "Preview";
-    element("#enter-action").textContent = picker === "help" ? "↵  reference" : "↵  open";
-    input.value = "";
-    // Keep the results visible until a touch user taps the search field.
-    const touch = window.matchMedia("(pointer: coarse)").matches;
-    dialog.autofocus = touch;
-    if (!dialog.open) dialog.showModal();
-    if (touch) dialog.focus();
-    else input.focus();
-    filterFiles();
+  } else if (action === "current" && activeTab) {
+    filePicker.open("current", [activeTab.file]);
+  } else if (action === "buffers") {
+    filePicker.open("buffers", files.filter(file => openTabs.has(file)));
+  } else if (action === "find" || action === "projects" || action === "grep" || action === "help" || action === "current") {
+    filePicker.open(action === "current" ? "grep" : action, files);
   } else {
     const file = files.find(entry => entry.name === action);
     if (file) openFile(file);
   }
 }
-
-const commandForm = element("#ex");
-const commandField = commandForm.querySelector("input");
-if (!commandField) throw new Error("Missing command line.");
-const commandInput = commandField;
-const completions = element("#command-completions");
 
 const commands = new Map<string, () => void>([
   ["about", () => run("whoami.lua")],
@@ -478,122 +314,7 @@ for (const button of buttons) {
   if (command && action) commands.set(command, () => run(action));
 }
 
-let suggestions: string[] = [];
-let completionIndex = -1;
-
-function clearCompletions() {
-  suggestions = [];
-  completionIndex = -1;
-  completions.hidden = true;
-  completions.replaceChildren();
-  commandInput.setAttribute("aria-expanded", "false");
-  commandInput.removeAttribute("aria-activedescendant");
-}
-
-function openCommandLine() {
-  commandForm.hidden = false;
-  commandInput.value = "";
-  commandInput.focus();
-}
-
-function closeCommandLine() {
-  clearCompletions();
-  commandForm.hidden = true;
-  // Release focus immediately so a quick second ":" reaches the editor.
-  commandInput.blur();
-}
-
-function suggestCommands(showAll = false) {
-  clearCompletions();
-  const query = commandInput.value.trim().toLowerCase();
-  if (!query && !showAll) return;
-
-  suggestions = Array.from(commands.keys())
-    .map(name => ({ name, score: fuzzyScore(name, query) }))
-    .filter(match => match.score >= 0)
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-    .map(match => match.name);
-  if (!suggestions.length) return;
-
-  suggestions.forEach(name => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.tabIndex = -1;
-    option.id = `command-${name}`;
-    option.setAttribute("role", "option");
-    option.setAttribute("aria-selected", "false");
-    const label = document.createElement("span");
-    appendMatch(label, name, query);
-    option.append(label);
-    option.addEventListener("mousedown", event => event.preventDefault());
-    option.addEventListener("click", () => {
-      commandInput.value = name;
-      commandInput.form?.requestSubmit();
-    });
-    completions.append(option);
-  });
-  completions.hidden = false;
-  completions.scrollTop = 0;
-  commandInput.setAttribute("aria-expanded", "true");
-}
-
-function cycleCompletion(step: number) {
-  if (completions.hidden) suggestCommands(true);
-  if (!suggestions.length) return;
-  const previous = completionIndex;
-  const last = suggestions.length - 1;
-  completionIndex = previous < 0 ? (step > 0 ? 0 : last)
-    : (previous + step + suggestions.length) % suggestions.length;
-  completions.children[previous]?.setAttribute("aria-selected", "false");
-  const option = completions.children[completionIndex];
-  option.setAttribute("aria-selected", "true");
-  commandInput.setAttribute("aria-activedescendant", option.id);
-  commandInput.value = suggestions[completionIndex];
-  option.scrollIntoView({ block: "nearest" });
-}
-
-commandForm.addEventListener("submit", event => {
-  event.preventDefault();
-  const command = commandInput.value.trim().toLowerCase();
-  const execute = commands.get(command);
-  closeCommandLine();
-  if (execute) execute();
-  else if (command) element("#pending").textContent = `Unknown command: ${command}. Try :help`;
-});
-
-commandInput.addEventListener("input", () => suggestCommands());
-commandForm.addEventListener("focusout", event => {
-  if (commandForm.hidden) return;
-  if (!(event.relatedTarget instanceof Node) || !commandForm.contains(event.relatedTarget)) closeCommandLine();
-});
-commandInput.addEventListener("keydown", event => {
-  event.stopPropagation();
-  if (event.isComposing || event.metaKey || event.altKey) return;
-  const key = event.ctrlKey ? `Ctrl-${event.key}` : event.key;
-  if (key === "Escape") closeCommandLine();
-  else if (key === "Tab") cycleCompletion(event.shiftKey ? -1 : 1);
-  else if (key === "ArrowDown" || key === "Ctrl-n") cycleCompletion(1);
-  else if (key === "ArrowUp" || key === "Ctrl-p") cycleCompletion(-1);
-  else return;
-  event.preventDefault();
-});
-
-input.addEventListener("input", filterFiles);
-dialog.addEventListener("click", event => {
-  if (event.target === dialog) dialog.close();
-});
-input.addEventListener("keydown", event => {
-  const key = event.ctrlKey ? `Ctrl-${event.key}` : event.key;
-  if (key === "Enter") choose(selected);
-  else if (["ArrowDown", "Ctrl-n", "Ctrl-j"].includes(key)) highlight(selected + 1 < matches.length ? selected + 1 : 0);
-  else if (["ArrowUp", "Ctrl-p", "Ctrl-k"].includes(key)) highlight(selected > 0 ? selected - 1 : matches.length - 1);
-  else if (key === "Ctrl-d" || key === "Ctrl-u") {
-    const preview = element("#preview");
-    preview.scrollTop += preview.clientHeight * (key === "Ctrl-d" ? .5 : -.5);
-  } else return;
-  event.preventDefault();
-  event.stopPropagation();
-});
+const commandLine = bindCommandLine(commands);
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-action]")) {
   button.addEventListener("click", () => run(button.dataset.action ?? ""));
@@ -603,7 +324,7 @@ buttons.forEach((button, i) => button.addEventListener("focus", () => {
 }));
 
 document.addEventListener("keydown", event => {
-  if (contactDialog.open || dialog.open || !commandForm.hidden || event.metaKey || event.altKey || event.isComposing) return;
+  if (contactDialog.open || filePicker.active || commandLine.active || event.metaKey || event.altKey || event.isComposing) return;
   const { key } = event;
   if (["Shift", "Control", "Meta", "Alt"].includes(key)) return;
   if (event.ctrlKey) {
@@ -650,6 +371,16 @@ function handleKey(key: string) {
     if (match) run(match[2]);
     return true;
   }
+  if (previous === "g") {
+    if (key === "g") moveCursor(steps - 1);
+    else if (!visual.active && key === "t") cycleTab(1);
+    else if (!visual.active && key === "T") cycleTab(-1);
+    return true;
+  }
+  if (previous === "y") {
+    if (key === "y") void visual.yank();
+    return true;
+  }
   if (!visual.active && (buffer.hidden || previous === " ")) {
     if (sequence === " f") {
       showKeys(sequence);
@@ -669,8 +400,7 @@ function handleKey(key: string) {
     moveCursor(cursor);
   } else if (!buffer.hidden && ["w", "b", "e"].includes(key)) {
     moveCursor(visual.word(key, steps));
-  } else if (sequence === "gg") moveCursor(steps - 1);
-  else if (key === "G") moveCursor(count ? count - 1 : Infinity);
+  } else if (key === "G") moveCursor(count ? count - 1 : Infinity);
   else if (key === "j" || key === "ArrowDown") moveCursor(cursor + steps);
   else if (key === "k" || key === "ArrowUp") moveCursor(cursor - steps);
   else if (visual.active) {
@@ -682,13 +412,9 @@ function handleKey(key: string) {
       visual.reset();
       return false;
     }
-  } else if (!buffer.hidden && key === "y") {
-    if (previous === "y") void visual.yank();
-    else showKeys("y");
-  } else if (sequence === "g") showKeys(sequence);
-  else if (sequence === "gt") cycleTab(1);
-  else if (sequence === "gT") cycleTab(-1);
-  else if (key === ":") openCommandLine();
+  } else if (!buffer.hidden && key === "y") showKeys("y");
+  else if (sequence === "g") showKeys(sequence);
+  else if (key === ":") commandLine.open();
   else if (key === "Escape") run("home");
   else if (key === "q") closeTab();
   else if (key === "?") run("help");
@@ -705,15 +431,17 @@ function restoreLocation() {
   if (location.hash === "#about.md") history.replaceState(null, "", "#whoami.lua");
   const hash = location.hash.slice(1);
   const file = files.find(entry => entry.name === hash && entry.name !== "resume.pdf");
-  if (dialog.open) dialog.close();
-  closeCommandLine();
+  if (filePicker.active) filePicker.close();
+  commandLine.close();
   if (hash === "contact" || hash === "contact.json") {
     if (!contactDialog.open) run("contact");
     return;
   }
   if (contactDialog.open) contactDialog.close();
-  if (file) openFile(file);
-  else run("home");
+  if (file) return openFile(file);
+  // Normalize unknown hashes in place. Pushing a new entry here would trap Back.
+  if (hash) history.replaceState(null, "", location.pathname + location.search);
+  run("home");
 }
 
 window.addEventListener("popstate", restoreLocation);
